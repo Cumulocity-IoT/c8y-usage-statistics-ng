@@ -24,7 +24,8 @@
 // Env:
 //   GITHUB_REPOSITORY  owner/repo, default Cumulocity-IoT/c8y-usage-statistics-ng
 //   RELEASE_TAG        release to check, default the latest published release
-//   GH_TOKEN           optional; the repo is public, so reads work without it
+//   GH_TOKEN           optional; the repo is public, so reads work without it.
+//                      On 401/403/429 the request is retried through `gh api`.
 //   ALERTS_TOKEN       optional; reads Dependabot alerts (needs "Dependabot alerts: read")
 
 import { execFileSync } from 'node:child_process';
@@ -39,17 +40,38 @@ const SEV = { critical: 0, high: 1, medium: 2, low: 3 };
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
+const nextLink = (link) => /<([^>]+)>;\s*rel="next"/.exec(link || '')?.[1];
+
+// GET through the gh CLI. In Claude cloud sessions GH_TOKEN only works through
+// gh (direct calls get 401) and unauthenticated calls hit the shared-IP rate limit.
+function ghCli(url) {
+  const out = execFileSync('gh', ['api', '--include', url], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const m = /\r?\n\r?\n/.exec(out);
+  const head = out.slice(0, m.index);
+  return { data: JSON.parse(out.slice(m.index + m[0].length)), next: nextLink(/^link:\s*(.*)$/im.exec(head)?.[1]) };
+}
+
 async function ghRaw(url, token) {
-  const res = await fetch(url.startsWith('http') ? url : `https://api.github.com${url}`, {
+  const full = url.startsWith('http') ? url : `https://api.github.com${url}`;
+  const res = await fetch(full, {
     headers: {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
   });
-  if (!res.ok) throw new Error(`GET ${url}: ${res.status} ${await res.text()}`);
-  const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') || '')?.[1];
-  return { data: await res.json(), next };
+  if (!res.ok) {
+    const err = `GET ${url}: ${res.status} ${await res.text()}`;
+    if (res.status === 401 || res.status === 403 || res.status === 429) {
+      try {
+        return ghCli(full);
+      } catch (e) {
+        throw new Error(`${err}\n(gh api fallback failed too: ${e.message.split('\n')[0]})`);
+      }
+    }
+    throw new Error(err);
+  }
+  return { data: await res.json(), next: nextLink(res.headers.get('link')) };
 }
 const gh = async (url, token = ghToken) => (await ghRaw(url, token)).data;
 
