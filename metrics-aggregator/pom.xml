@@ -21,6 +21,8 @@
 		     Drop each once microservice-dependencies manages that version or newer. -->
 		<guava.version>33.7.2-jre</guava.version>
 		<jsoup.version>1.23.2</jsoup.version>
+		<!-- Dependabot alert #363 (tomcat-embed-core, fixed in 11.0.29). -->
+		<tomcat.version>11.0.29</tomcat.version>
 		<microservice.name>metrics-aggregator</microservice.name>
 		<c8y.docker.skip>false</c8y.docker.skip>
 	</properties>
@@ -37,6 +39,21 @@
 				<groupId>org.jsoup</groupId>
 				<artifactId>jsoup</artifactId>
 				<version>${jsoup.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.apache.tomcat.embed</groupId>
+				<artifactId>tomcat-embed-core</artifactId>
+				<version>${tomcat.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.apache.tomcat.embed</groupId>
+				<artifactId>tomcat-embed-el</artifactId>
+				<version>${tomcat.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.apache.tomcat.embed</groupId>
+				<artifactId>tomcat-embed-websocket</artifactId>
+				<version>${tomcat.version}</version>
 			</dependency>
 			<dependency>
 				<groupId>com.nsn.cumulocity.clients-java</groupId>
