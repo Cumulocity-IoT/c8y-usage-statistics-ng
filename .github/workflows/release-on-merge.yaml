@@ -1,0 +1,68 @@
+name: Release merged production fix
+
+# Merging a "Fix prod Dependabot alerts" pull request approves its release:
+# this tags the merge commit and runs the release build. A tag pushed with
+# GITHUB_TOKEN does not start other workflows, so release.yaml is called here.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+  checks: read
+
+concurrency:
+  group: release-on-merge
+
+jobs:
+  tag:
+    if: >-
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.title, 'Fix prod Dependabot alerts')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+      - name: Check and tag the merge commit
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+
+          version=$(node -p "require('./usage-statistics-app/package.json').version")
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "package.json version '$version' is not X.Y.Z"
+          pom=$(python3 -c "import xml.etree.ElementTree as E; print(E.parse('metrics-aggregator/pom.xml').findtext('{http://maven.apache.org/POM/4.0.0}version'))")
+          [[ $pom == "$version-SNAPSHOT" ]] || fail "pom.xml has $pom, expected $version-SNAPSHOT"
+
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ v$version != "$latest" && $(printf '%s\n' "$latest" "v$version" | sort -V | tail -1) == "v$version" ]] ||
+            fail "v$version is not higher than $latest. Bump the version and release by hand."
+
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            fail "Tag v$version already exists. It is left as it is; check its release."
+          fi
+
+          failed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")')
+          [[ -z $failed ]] || fail "Failed checks on the pull request: $failed"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$version" -m "Release v$version"
+          git push origin "refs/tags/v$version"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tag
+    uses: ./.github/workflows/release.yaml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    secrets: inherit
