@@ -3,10 +3,13 @@ name: Release merged production fix
 # Merging a "Fix prod Dependabot alerts" pull request approves its release:
 # this tags the merge commit and runs the release build. A tag pushed with
 # GITHUB_TOKEN does not start other workflows, so release.yaml is called here.
+# A manual run on main does the same for the version on main, for a fix that was
+# merged but not released.
 on:
   pull_request:
     types: [closed]
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -18,22 +21,23 @@ concurrency:
 jobs:
   tag:
     if: >-
-      github.event.pull_request.merged == true &&
-      startsWith(github.event.pull_request.title, 'Fix prod Dependabot alerts')
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.title, 'Fix prod Dependabot alerts'))
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
 
       - name: Check and tag the merge commit
         id: tag
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           fail() { echo "::error::$1"; exit 1; }
 
@@ -52,7 +56,7 @@ jobs:
 
           failed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?per_page=100" \
             --jq '[.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")')
-          [[ -z $failed ]] || fail "Failed checks on the pull request: $failed"
+          [[ -z $failed ]] || fail "Failed checks: $failed"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
