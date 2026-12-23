@@ -2,6 +2,12 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_call:
+    inputs:
+      tag:
+        description: "Existing tag to build and release"
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       version:
@@ -21,6 +27,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Get commit messages since last release
         id: get_changes
@@ -88,7 +95,7 @@ jobs:
         id: create_release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.event.inputs.version || github.ref_name }}
+          tag_name: ${{ inputs.tag || github.event.inputs.version || github.ref_name }}
           body: |
             Changelog:
             ${{ steps.get_changes.outputs.CHANGES }}
