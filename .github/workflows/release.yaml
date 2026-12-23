@@ -102,7 +102,7 @@ jobs:
           files: |
             metrics-aggregator/target/${{ steps.get_version.outputs.PROJECT_VERSION }}
             usage-statistics-app/dist/usage-statistics-app-${{ steps.get_app_version.outputs.APP_VERSION }}.zip
-          draft: ${{ github.event_name == 'workflow_dispatch' }}
+          draft: ${{ !inputs.tag && github.event_name == 'workflow_dispatch' }}
           prerelease: false
           generate_release_notes: true
         env:
@@ -110,7 +110,7 @@ jobs:
 
       - name: Upload artifacts (for manual triggers)
         uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ !inputs.tag && github.event_name == 'workflow_dispatch' }}
         with:
           name: release-artifacts
           path: |
