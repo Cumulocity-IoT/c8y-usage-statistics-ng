@@ -112,10 +112,11 @@ try {
 } catch {
   finish({ tag, deploy: false, message: `No tag before ${tag}.` });
 }
-const since = git('log', '-1', '--format=%cI', prevTag);
-const until = git('log', '-1', '--format=%cI', tag);
 const ts = (d) => (d ? new Date(d).getTime() : NaN);
-const mergedInRelease = (d) => ts(d) > ts(since) && ts(d) <= ts(until);
+// By commit, not by date: GitHub can record merged_at a second after the merge
+// commit's own date, which would drop a PR that is released right after its merge.
+const releaseCommits = new Set(git('rev-list', `${prevTag}..${tag}`).split('\n'));
+const mergedInRelease = (p) => p.merged_at && releaseCommits.has(p.merge_commit_sha);
 
 // Issue closes and Dependabot "fixed" dates lag the fixing merge by up to a day
 // (the triage job runs daily), so they can fall after this tag or even after the
@@ -134,7 +135,7 @@ if (/^\[prod-fix\]/im.test(git('log', '--format=%B', `${prevTag}..${tag}`))) {
 
 const isAlertFix = (p) => /^Fix prod Dependabot alerts/i.test(p.title);
 const prs = (await ghAll(`/repos/${repo}/pulls?state=closed&base=main&sort=updated&direction=desc`))
-  .filter((p) => mergedInRelease(p.merged_at) && (isAlertFix(p) || p.labels.some((l) => l.name === 'prod-fix')));
+  .filter((p) => mergedInRelease(p) && (isAlertFix(p) || p.labels.some((l) => l.name === 'prod-fix')));
 for (const p of prs) reasons.push(`Merged [#${p.number}](${p.html_url}): ${p.title}`);
 
 const issues = (await ghAll(`/repos/${repo}/issues?state=closed&labels=prod-dependency-alert`))
