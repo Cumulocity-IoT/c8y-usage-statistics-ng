@@ -1,0 +1,107 @@
+name: Build check
+
+# Builds and tests both parts of every pull request. When both are green, a
+# production fix is merged and released without anyone clicking:
+#   - "Fix prod Dependabot alerts ..." from the scheduled task, if it only
+#     changes dependency files, or
+#   - any pull request a maintainer labels prod-fix (the label is the approval).
+# Pull requests from forks and drafts are built but never merged.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  microservice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          java-version: "17"
+          distribution: "temurin"
+          cache: maven
+      # Unit, HTTP and security tests, Docker image, and a start of the packaged service
+      - name: Build and verify
+        run: mvn -B -ntp verify
+        working-directory: metrics-aggregator
+
+  web-app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: usage-statistics-app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: usage-statistics-app/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Unit tests
+        run: npx ng test --watch=false
+      - name: Open every page of the built app in Chrome
+        run: |
+          npm install --no-save --no-package-lock --no-audit playwright-core@1.57.0
+          node smoke-test/smoke-test.mjs
+
+  merge:
+    name: Merge and release production fix
+    needs: [microservice, web-app]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (startsWith(github.event.pull_request.title, 'Fix prod Dependabot alerts') ||
+      contains(github.event.pull_request.labels.*.name, 'prod-fix'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'prod-fix') }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that it can be released
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+
+          if [[ $LABELED != true ]]; then
+            other=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' |
+              grep -vxE 'usage-statistics-app/package(-lock)?\.json|metrics-aggregator/pom\.xml' || true)
+            [[ -z $other ]] || fail "Changes more than dependency files, so it needs the prod-fix label: ${other//$'\n'/, }"
+          fi
+
+          version=$(node -p "require('./usage-statistics-app/package.json').version")
+          pom=$(python3 -c "import xml.etree.ElementTree as E; print(E.parse('metrics-aggregator/pom.xml').findtext('{http://maven.apache.org/POM/4.0.0}version'))")
+          [[ $pom == "$version-SNAPSHOT" ]] || fail "pom.xml has $pom, expected $version-SNAPSHOT"
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ v$version != "$latest" && $(printf '%s\n' "$latest" "v$version" | sort -V | tail -1) == "v$version" ]] ||
+            fail "Version $version is not higher than $latest. Bump package.json, package-lock.json and pom.xml."
+
+      - name: Merge
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/merge" -f sha="$HEAD_SHA" -f merge_method=merge
+
+      # A merge by GITHUB_TOKEN does not start workflows, so start the ones that
+      # normally react to it.
+      - name: Start the release and refresh the alerts
+        run: |
+          gh workflow run release-on-merge.yaml --ref main
+          gh workflow run maven-dependency-submission.yml --ref main
+          gh workflow run alert-triage.yml --ref main

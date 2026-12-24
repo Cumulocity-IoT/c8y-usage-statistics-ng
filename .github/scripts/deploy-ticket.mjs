@@ -7,6 +7,7 @@
 // A release counts as a prod fix when, since the previous tag:
 //   - a merged PR title starts with "Fix prod Dependabot alerts" (the cloud
 //     routine's PRs),
+//   - a merged PR has the label prod-fix (any other production fix),
 //   - an issue labeled prod-dependency-alert was closed (the triage workflow
 //     closes it once no prod alert is left),
 //   - a microservice (Maven) Dependabot alert outside test scope was fixed
@@ -131,8 +132,9 @@ if (/^\[prod-fix\]/im.test(git('log', '--format=%B', `${prevTag}..${tag}`))) {
   reasons.push('A commit in this release is marked as a production fix.');
 }
 
+const isAlertFix = (p) => /^Fix prod Dependabot alerts/i.test(p.title);
 const prs = (await ghAll(`/repos/${repo}/pulls?state=closed&base=main&sort=updated&direction=desc`))
-  .filter((p) => mergedInRelease(p.merged_at) && /^Fix prod Dependabot alerts/i.test(p.title));
+  .filter((p) => mergedInRelease(p.merged_at) && (isAlertFix(p) || p.labels.some((l) => l.name === 'prod-fix')));
 for (const p of prs) reasons.push(`Merged [#${p.number}](${p.html_url}): ${p.title}`);
 
 const issues = (await ghAll(`/repos/${repo}/issues?state=closed&labels=prod-dependency-alert`))
@@ -159,11 +161,12 @@ if (!reasons.length) {
 const releaseUrl = release?.html_url || `https://github.com/${repo}/releases/tag/${tag}`;
 const assets = (release?.assets || []).map((a) => `- [${a.name}](${a.browser_download_url})`);
 
-const summary = `Deploy Usage Statistics ${tag} (security fix) on ${TARGET}`;
+const security = prs.some(isAlertFix) || issues.length > 0 || fixedAlerts.length > 0;
+const summary = `Deploy Usage Statistics ${tag} (${security ? 'security' : 'production'} fix) on ${TARGET}`;
 const description = [
   'Hi,',
   '',
-  `please update the **Usage Statistics** web application and the **metrics-aggregator** microservice to **${tag}** on ${TARGET} where they are installed. This release fixes security issues in code that ships to production.`,
+  `please update the **Usage Statistics** web application and the **metrics-aggregator** microservice to **${tag}** on ${TARGET} where they are installed. This release fixes ${security ? 'security issues' : 'a problem'} in code that ships to production.`,
   '',
   `**Release:** [${tag}](${releaseUrl})`,
   '',
