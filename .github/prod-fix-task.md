@@ -32,24 +32,28 @@ Change only usage-statistics-app/package.json, usage-statistics-app/package-lock
 
 Version bump, in the same PR, only if at least one alert is fixed: raise the patch version by one from the latest release tag (e.g. v1.2.7 -> 1.2.8) in usage-statistics-app/package.json, in both places in usage-statistics-app/package-lock.json, and as `<version>-SNAPSHOT` in metrics-aggregator/pom.xml. If main already has a higher, untagged version, keep that one.
 
-### 3. Verify (all must pass before you open the PR)
+### 3. Check the versions, but do not build
 
-- Web app, in usage-statistics-app/ on Node 22: `npm ci`, `npx ng build --stats-json`, `npx ng test --watch=false` (on Node 25+ prefix `NODE_OPTIONS=--no-experimental-webstorage`). Confirm the fixed version is what ends up in dist: `npm ls <pkg>` and grep dist/usage-statistics-app/stats.json for the package. If Chrome is available, also run the smoke test as described at the top of smoke-test/smoke-test.mjs.
-- Microservice, in metrics-aggregator/: `mvn -B -ntp verify -Dc8y.docker.skip=true` (there is no Docker here; GitHub Actions builds the image). Run it with a timeout of 9 minutes. If download.cumulocity.com is blocked in this environment, push the branch and start the Build check workflow on it instead (`gh workflow run build-check.yml --ref <branch>`), wait for its result, and say so in the PR.
+GitHub Actions builds and tests the PR, and nothing is merged unless that is green. Do not run the builds or tests here as well, and do not start the Build check workflow by hand. Only check that the fix is in place:
 
-If you cannot get a green build, still open the PR but as a DRAFT and say exactly what fails. Drafts are never merged automatically.
+- Web app, if its dependencies changed: `npx npm@11 install` finishes without errors and `npm ls <pkg>` shows no version below the fixed one.
+- Microservice, if its dependencies changed: `mvn -B -ntp dependency:tree` resolves and shows the fixed version. If download.cumulocity.com is blocked in this environment, skip this and say so in the PR.
+
+If a version is still too low or does not resolve, correct the fix before you open the PR.
 
 ### 4. Open the PR
 
-Commit with a message whose first line lists the alerts (e.g. "Fix prod Dependabot alerts #281, #282") and whose body contains a separate line starting with `[prod-fix]` in column one, e.g. `[prod-fix] Ships to production, needs a deployment`. The deployment ticket script relies on that line. Push and open a PR against main. The title MUST start with `Fix prod Dependabot alerts` (the automatic merge relies on it), e.g. "Fix prod Dependabot alerts (<packages>)". Body: a table of alert -> package -> old -> new version -> how fixed; the verification commands you ran and their result; anything left unfixed and why; the new version, with the note "This PR is merged and released automatically once the build check is green."; and a line `Refs #<tracking issue number>` (do not use Closes; the triage workflow closes the issue itself after the merge). Do not comment on or close the tracking issue.
+Commit with a message whose first line lists the alerts (e.g. "Fix prod Dependabot alerts #281, #282") and whose body contains a separate line starting with `[prod-fix]` in column one, e.g. `[prod-fix] Ships to production, needs a deployment`. The deployment ticket script relies on that line. Push and open a PR against main. The title MUST start with `Fix prod Dependabot alerts` (the automatic merge relies on it), e.g. "Fix prod Dependabot alerts (<packages>)". Body: a table of alert -> package -> old -> new version -> how fixed; the version checks you ran and their result; anything left unfixed and why; the new version, with the note "This PR is merged and released automatically once the build check is green."; and a line `Refs #<tracking issue number>` (do not use Closes; the triage workflow closes the issue itself after the merge). Do not comment on or close the tracking issue.
 
 ## B. Wait for the release
 
-Skip this part if there is no open or just-opened "Fix prod Dependabot alerts" PR, if it is a draft, or if a check on it already failed.
+Skip this part if there is no open or just-opened "Fix prod Dependabot alerts" PR, if it is a draft, or if it is still red after the corrections below.
 
 Otherwise poll about every 60 seconds, for up to 60 minutes, in commands that each stay under 9 minutes: first until the PR has `merged_at` set, then until the release v<new version> (`releases/tags/v<new version>`) is published, not a draft, and has both the web app zip and the microservice zip.
 
-If a check fails, the PR is not merged although all checks are finished, or the time runs out: report the failing check or step and its URL. Do not merge, tag, release or retry by another route. The next daily run continues from there.
+If the microservice or web-app check fails, read its log. If the cause is the dependency change, correct it on the same branch and push; the check runs again. Do this at most twice, and never by weakening, skipping or deleting a test. If it still fails, or the cause is something else, stop and report it.
+
+If the PR is not merged although all checks are finished, or the time runs out: report the failing check or step and its URL. Do not merge, tag, release or retry by another route. The next daily run continues from there.
 
 ## C. Deployment ticket for the latest release
 
