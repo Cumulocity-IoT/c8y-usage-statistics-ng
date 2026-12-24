@@ -1,10 +1,11 @@
 name: Release merged production fix
 
-# Merging a "Fix prod Dependabot alerts" pull request approves its release:
-# this tags the merge commit and runs the release build. A tag pushed with
-# GITHUB_TOKEN does not start other workflows, so release.yaml is called here.
-# A manual run on main does the same for the version on main, for a fix that was
-# merged but not released.
+# Releases a merged "Fix prod Dependabot alerts" pull request, or one labeled
+# prod-fix: this tags the merge commit and runs the release build. A tag pushed
+# with GITHUB_TOKEN does not start other workflows, so release.yaml is called here.
+# build-check.yml merges green fixes by itself and then starts this workflow on
+# main by workflow_dispatch, because a merge by GITHUB_TOKEN sends no
+# pull_request event. A manual run on main does the same.
 on:
   pull_request:
     types: [closed]
@@ -23,7 +24,8 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.pull_request.merged == true &&
-      startsWith(github.event.pull_request.title, 'Fix prod Dependabot alerts'))
+      (startsWith(github.event.pull_request.title, 'Fix prod Dependabot alerts') ||
+      contains(github.event.pull_request.labels.*.name, 'prod-fix')))
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
